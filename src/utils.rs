@@ -18,6 +18,7 @@ use bitcoin::{
 use bitvm::treepp::*;
 use bitvm::bridge::scripts;
 use bitvm::bridge::contexts::base;
+use std::time:: Instant;
 use crate::config;
 
 
@@ -71,15 +72,83 @@ pub fn broadcast_tx(rpc: &Client, tx: &Transaction) {
 }
 
 pub fn mint_block(rpc: &Client, block_num: u64) {
-    let wallet_address = rpc.get_new_address(None, None).expect("fail to generat wallet address");
-    rpc.generate_to_address(block_num, &wallet_address).expect("fail to mint block");
+    // Show wallet info
+    let wallet_info = rpc.get_wallet_info().expect("failed to get wallet info");
+    println!("[mint_block] Using wallet: {}", wallet_info.wallet_name);
+
+    // Generate a mining address
+    let wallet_address = rpc.get_new_address(None, None)
+        .expect("fail to generate wallet address");
+    println!("[mint_block] Mining to address: {}", wallet_address);
+
+    // Mine the block(s)
+    let block_hashes = rpc.generate_to_address(block_num, &wallet_address)
+        .expect("fail to mint block");
+
+    // Show mined block IDs
+    for bh in block_hashes {
+        println!("[mint_block] Mined block hash: {}", bh);
+    }
 }
+
 
 pub fn validate_tx(rpc: &Client, txid: Txid) {
-    let res = rpc.get_tx_out(&txid_wrapper(txid), 0, None).expect("fail to get tx_info");
-    assert!(res.unwrap().confirmations > 0, "invalid tx: no enough comfirmation");
-}
+    let start = Instant::now();
+    // Allow generous time for RPC indexing in regtest environments
+    // Increased timeout to allow extra mining attempts when a tx is stuck in mempool
+    let timeout = Duration::from_secs(100);
 
+    loop {
+        // Prefer including mempool so newly-broadcast txs are visible immediately
+        match rpc.get_tx_out(&txid_wrapper(txid), 0, Some(true)) {
+            Ok(Some(info)) => {
+                println!("[validate_tx] Checking txid: {}", txid);
+                println!("[validate_tx] Confirmations: {}", info.confirmations);
+
+                if info.confirmations > 0 {
+                    // confirmed ✅
+                    return;
+                } else {
+                    println!("[validate_tx] Transaction {} seen but has 0 confirmations (in mempool or index lag). Will mine one block to try include it.", txid);
+
+                    // Try to force inclusion by mining one block. In regtest the miner
+                    // can include mempool transactions; if it doesn't, continue the loop
+                    // and try again until timeout.
+                    mint_block(rpc, 1);
+                }
+            }
+            Ok(None) => {
+                println!("[validate_tx] No UTXO at vout 0 for txid {}", txid);
+
+                // Diagnostic: is the tx in the mempool?
+                match rpc.get_mempool_entry(&txid_wrapper(txid)) {
+                    Ok(entry) => println!("[validate_tx] Found mempool entry: txid={} vsize={} fees={:?}", txid, entry.vsize, entry.fees),
+                    Err(_) => println!("[validate_tx] txid {} not found in mempool", txid),
+                }
+
+                // Diagnostic: does raw transaction exist (mempool or chain)?
+                match rpc.get_raw_transaction(&txid_wrapper(txid), None) {
+                    Ok(_) => println!("[validate_tx] Raw transaction exists for {} (mempool or chain).", txid),
+                    Err(e) => println!("[validate_tx] get_raw_transaction failed for {}: {:?}", txid, e),
+                }
+            }
+            Err(e) => {
+                println!("[validate_tx] RPC get_tx_out error for {}: {:?}", txid, e);
+            }
+        }
+
+        if start.elapsed() > timeout {
+            panic!(
+                "[validate_tx] Transaction {} not confirmed after {} seconds",
+                txid,
+                timeout.as_secs()
+            );
+        }
+
+        // Backoff a bit to allow RPC/bitcoind indexing to catch up
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
 pub fn get_utxo_value(rpc: &Client, txid: Txid, vout: u32) -> Amount {
     let res = rpc.get_tx_out(&txid_wrapper(txid), vout, None).expect("fail to get tx out");
     amount_unwrapper(res.expect("fail when get_utxo_value: no such outpoint").value)
@@ -152,9 +221,10 @@ pub fn generate_stub_outpoint_batch(
     bulk_tx.input[0].witness.push_ecdsa_signature(&signature);
     bulk_tx.input[0].witness.push(scr);
 
-    // broadcast
-    mint_block(rpc, 1);
+    // broadcast FIRST, then mine
     broadcast_tx(rpc, &bulk_tx);
+    std::thread::sleep(std::time::Duration::from_millis(500)); // small pause for mempool indexing
+    mint_block(rpc, 2);
     let txid = bulk_tx.compute_txid();
     (0..res_num).map(|vout| OutPoint{txid,vout}).collect()
 }
@@ -184,4 +254,3 @@ where
     f();  
     drop(shh);
 }
-

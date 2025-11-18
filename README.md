@@ -12,24 +12,101 @@ We also prepared a [brief introduction](#introduction-to-bitvm2)
 cargo build
 ```
 
+## Run a Bitcoin Core regtest node (required)
+
+This project requires a local Bitcoin node running in regtest (local test) mode with a wallet named `bitvmwallet`.
+
+### 1. Install Bitcoin Core (Snap)
+
+We use Snap because it's the easiest and most up-to-date method for Ubuntu/WSL:
+
+```bash
+sudo snap install bitcoin-core
+```
+
+### 2. Create the Configuration File
+
+The bitcoind server needs a config file to accept commands from this program. Create and open the config file:
+
+```bash
+nano /home/<user_name>/snap/bitcoin-core/common/.bitcoin/bitcoin.conf
+```
+
+> **Note:** Replace `user_name` with your own username if it's different.
+
+Copy and paste the following configuration into the file. This tells the server to run in regtest, use our password, and trust our program:
+
+```ini
+[regtest]
+rpcport=18443
+rpcuser=test
+rpcpassword=TEST_ONLY_1vvudX2YIVU6PUNxLxQT0sEQd4OjOyHF
+rpcallowip=127.0.0.1
+fallbackfee=0.0002
+# Allow large and non-standard transactions for BitVM dev
+acceptnonstdtxn=1
+maxmempool=1000
+blockmaxweight=4000000
+minrelaytxfee=0.00000001
+# Useful for fetching any tx by ID
+txindex=1
+```
+
+Save and exit:
+- `Ctrl+O` (to save)
+- `Enter`
+- `Ctrl+X` (to exit)
+
+### 3. Start Bitcoin Server & Create Wallet
+
+Start the Bitcoin server in the background, create a wallet, and mine test blocks to give the wallet funds:
+
+```bash
+# Start the Bitcoin server in regtest mode
+bitcoin-core.daemon -regtest &
+
+# Wait a moment for the server to start, then create the wallet
+bitcoin-core.cli -regtest createwallet "bitvmwallet"
+
+# Load the wallet
+bitcoin-core.cli -regtest loadwallet "bitvmwallet"
+
+# Mine 101 blocks to fund the wallet
+bitcoin-core.cli -regtest -generate 101
+```
+
+You can verify the node and wallet are working:
+
+```bash
+bitcoin-core.cli -regtest getblockchaininfo
+bitcoin-core.cli -regtest -rpcwallet=bitvmwallet getbalance
+```
+
+> **Note:** The RPC URL for this demo is `http://127.0.0.1:18443/wallet/bitvmwallet` (see `src/config.rs` for `RPCUSER` and `RPCPASSWORD`).
+
 ## Run BitVM instance
 
 ### 1. Initialization
 
-The first step is to generate tapscripts&bitcommitments.
+The first step is to generate tapscripts & bitcommitments.
 
-We provide an example groth16 proof in data-dir/dummy_proof.json and severval test accounts, so you don't need to config anything. 
-
-We'll support custom proof in the near future.
+We provide an example groth16 proof in `data-dir/dummy_proof.json` and several test accounts so you don't need to configure anything.
 
 To init, run:
 
 ``` bash
-target/debug/goat-bitvm-cli init
+# build first (if you haven't already)
+cargo build
+
+# then initialize
+# or run via target/debug binary
+# target/debug/goat-bitvm-cli init
+cargo run -- init
 ```
+
 ### 2. Run an instance
 
-After initialization, you can create bitvm transactions and broadcast them. There are three diffrenece path for each BitVM instance, include:
+After initialization, you can create bitvm transactions and broadcast them. There are three different paths for each BitVM instance, including:
 
 ### take_1
 Take_1 corresponds to the situation where no challenge occurs.
@@ -42,7 +119,7 @@ Take_1 challenge period is set to 0 for convenience, actual period should be 7-d
 
 To try take_1 path, run:
 ``` bash 
-target/debug/goat-bitvm-cli run take_1
+cargo run -- run take_1
 ```
 
 ### take_2
@@ -58,7 +135,7 @@ Like take_1, take_2 waiting period is set to 0 for convenience, actual period sh
 
 To try take_2 path, run:
 ``` bash 
-target/debug/goat-bitvm-cli run take_1
+cargo run - run take_2
 ```
 
 ### disprove
@@ -72,7 +149,7 @@ peg-in ...... kick-off ---> assert ---> disprove
 ```
 To try disprove path, run: ( --index is optional, default: 1 )
 ``` bash
-target/debug/goat-bitvm-cli run disprove --index <INDEX>
+cargo run -- run disprove --index <INDEX>      
 ```
 
 ## Introduction to BitVM2

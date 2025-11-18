@@ -18,7 +18,7 @@ pub const N_ASSERTIONS: usize = g16::N_VERIFIER_PUBLIC_INPUTS + g16::N_VERIFIER_
 pub const TX_WAIT_TIME: u64 = 1; // in seconds
 pub const RPCUSER: &str = "test";
 pub const RPCPASSWORD: &str = "TEST_ONLY_1vvudX2YIVU6PUNxLxQT0sEQd4OjOyHF";
-pub const RPC_URL: &str = "http://3.15.141.150:18453/wallet/public_test";
+pub const RPC_URL: &str = "http://127.0.0.1:18443/wallet/bitvmwallet";
 
 pub const PEGIN_AMOUNT: u64 = 100_000_000;
 pub const KICKOFF_AMOUNT: u64 = 20_000_000;

@@ -1,6 +1,8 @@
 use bitcoin::{Address, Amount, OutPoint, Txid, Weight, XOnlyPublicKey};
-use bitcoincore_rpc::Client;
+use bitcoincore_rpc::{Client,RpcApi};
 use bitvm::treepp::*;
+use std::thread::sleep;
+use std::time::Duration;
 use bitvm::bridge::{
     connectors::{revealer::Revealer, connector_c::ConnectorC}, 
     graphs::base::DUST_AMOUNT,
@@ -86,7 +88,6 @@ pub fn peg_in(rpc: &Client) -> (Txid, Weight) {
     (confirm_txid, comfirm_tx_weight)
 }
 
-// return: ((kickoff_1_txid, kickoff_1_tx_weigth), (kickoff_2_txid, kickoff_2_tx_weigth))
 pub fn kick_off(rpc: &Client, bitcom_lock_scripts: &Vec<Script>) -> ((Txid, Weight), (Txid, Weight)) {
     let operator_context = config::get_operator_context();
     let kick_off_1_input_amount = Amount::from_sat(config::KICKOFF_AMOUNT);
@@ -103,8 +104,12 @@ pub fn kick_off(rpc: &Client, bitcom_lock_scripts: &Vec<Script>) -> ((Txid, Weig
     let tx = kick_off_1_tx.finalize();
     let kick_off_1_txid = tx.compute_txid();
     let kick_off_1_tx_weight = tx.weight();
+
+    // --- Debug before first validate ---
+    println!("[kick_off] Broadcasting kick_off_1 txid: {}", kick_off_1_txid);
     utils::broadcast_tx(rpc, &tx);
     utils::mint_block(rpc, 1);
+    println!("[kick_off] Validating kick_off_1 txid: {}", kick_off_1_txid);
     utils::validate_tx(rpc, kick_off_1_txid);
 
     let connector_1_vout = 1;
@@ -113,7 +118,7 @@ pub fn kick_off(rpc: &Client, bitcom_lock_scripts: &Vec<Script>) -> ((Txid, Weig
     let kick_off_2_tx = KickOff2Transaction::new(
         &operator_context,
         Input {
-            outpoint: OutPoint{
+            outpoint: OutPoint {
                 txid: kick_off_1_txid,
                 vout: connector_1_vout,
             },
@@ -124,9 +129,13 @@ pub fn kick_off(rpc: &Client, bitcom_lock_scripts: &Vec<Script>) -> ((Txid, Weig
     let tx = kick_off_2_tx.finalize();
     let kick_off_2_txid = tx.compute_txid();
     let kick_off_2_tx_weight = tx.weight();
+
+    // --- Debug before second validate ---
+    println!("[kick_off] Broadcasting kick_off_2 txid: {}", kick_off_2_txid);
     utils::broadcast_tx(rpc, &tx);
     utils::mint_block(rpc, 1);
-    utils::validate_tx(rpc, kick_off_1_txid);
+    println!("[kick_off] Validating kick_off_2 txid: {}", kick_off_2_txid);
+    utils::validate_tx(rpc, kick_off_2_txid);
 
     (
         (kick_off_1_txid, kick_off_1_tx_weight),
@@ -290,11 +299,26 @@ pub fn assert(
     let tx = assert_tx.finalize();
     let assert_txid = tx.compute_txid();
     let assert_tx_weight = tx.weight();
+
+    println!("[assert stage] Broadcasting assert txid: {}", assert_txid);
+    println!("[assert stage] Block count before mining: {}", rpc.get_block_count().unwrap());
+
     utils::broadcast_tx(&rpc, &tx);
-    utils::mint_block(&rpc, 1);
+    
+    println!("[assert stage] Pausing 1 second for mempool...");
+    sleep(Duration::from_secs(1));
+    
+    utils::mint_block(&rpc, 2);
+
+    println!("[assert stage] Block count after mining: {}", rpc.get_block_count().unwrap());
+    println!("[assert stage] Sleeping 500ms to allow RPC index update...");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    println!("[assert stage] Validating assert txid: {}", assert_txid);
     utils::validate_tx(&rpc, assert_txid);
+
     ((assert_txid, assert_tx_weight), connector_c_address)
-}   
+}
 
 // return: (take_2_txid, take_2_tx_weight)
 pub fn take_2(
